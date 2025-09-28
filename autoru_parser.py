@@ -40,55 +40,33 @@ first_run = True
 
 
 def parse_car_card_page(driver, url) -> Auto:
-    driver.get(url)
-    time.sleep(0.1)
-    global first_run
-    if first_run:
-        time.sleep(6)
-        first_run = False
-    main_page_html = BeautifulSoup(driver.page_source, "html.parser")
+    main_page_html = load_page(driver, url)
     container = main_page_html.find("div", class_="CardOfferBody")
-    name = container.find("h1", class_="CardHead__title").text
-    print(name)
-    price = container.find("span", class_="OfferPriceCaption__price").text
-    print(price)
-    parameters = {}
-    owning_card_fields = container.find_all(True, class_="CardInfoSummarySimpleRow-CY5TE")
-    for i in range(1, len(owning_card_fields)):
-        owning_card_title_elem = owning_card_fields[i].find(True, class_="CardInfoSummarySimpleRow__label-uJbU8")
-        owning_card_value_elem = owning_card_fields[i].find(True, class_="CardInfoSummarySimpleRow__content-IIKcj")
-        print(owning_card_title_elem.text, owning_card_value_elem.text)
-        parameters[owning_card_title_elem.text] = owning_card_value_elem.text
 
-    mileague, owner_number, yearly_fee, condition, pts, customs_status = (
-        parameters.get("Пробег", None), parameters.get("Владельцы", None),
-        parameters.get("Налог", None), parameters.get("Состояние"), parameters.get("ПТС", None),
-        parameters.get("Таможня", None))
+    name, price = parse_basic_info(container)
+    owning_info = parse_owning_info(container)
+    characteristics = parse_characteristics(container)
 
-    release_date = container.find(True, class_="CardInfoSummarySimpleRow-CY5TE").find(True,
-                                                                                      class_="Link_color_black").text
-    print(release_date, mileague, owner_number, yearly_fee, condition, pts, customs_status)
+    release_date = owning_info.get("Год выпуска")
+    mileague = owning_info.get("Пробег")
+    owner_number = owning_info.get("Владельцы")
+    yearly_fee = owning_info.get("Налог")
+    condition = owning_info.get("Состояние")
+    pts = owning_info.get("ПТС")
+    customs_status = owning_info.get("Таможня")
 
-    characteristics_card_title_elem = container.find_all(True, class_="CardInfoSummaryComplexRow__cellTitle-S_R1k")
-    characteristics_card_value_elem = container.find_all(True, class_="CardInfoSummaryComplexRow__cellValue-Hka8p")
-    for i in range(len(characteristics_card_title_elem)):
-        parameters[characteristics_card_title_elem[i].text] = characteristics_card_value_elem[i].text
-    complectation = parameters.get("Комплектация", None)
-    print(complectation)
-    engine = parameters.get("Двигатель", None)
-    engine_parts = [p.strip() for p in engine.split(",")]
-    print(engine_parts)
-    engine_capacity = engine_parts[0]
-    engine_power = engine_parts[1]
-    engine_gas = engine_parts[2]
-    transmission, drive, wheel_side, body, color = (
-        parameters.get("Коробка", None), parameters.get("Привод", None), parameters.get("Руль", None),
-        parameters.get("Кузов", None), parameters.get("Цвет", None))
-    print(engine, transmission, drive, wheel_side, body, color)
-    seller_description_elem = container.find("div", class_="CardDescription__textInner")
-    seller_description = seller_description_elem.text.strip() if seller_description_elem else None
-    print(seller_description)
-    auto = Auto(
+    complectation = characteristics.get("Комплектация")
+    engine = characteristics.get("Двигатель")
+    transmission = characteristics.get("Коробка")
+    drive = characteristics.get("Привод")
+    wheel_side = characteristics.get("Руль")
+    body = characteristics.get("Кузов")
+    color = characteristics.get("Цвет")
+
+    engine_capacity, engine_power, engine_gas = parse_engine_info(engine)
+    seller_description = parse_description(container)
+
+    return Auto(
         name=name,
         price=price,
         release_date=release_date,
@@ -108,7 +86,69 @@ def parse_car_card_page(driver, url) -> Auto:
         seller_description=seller_description,
         wheel_side=wheel_side
     )
-    return auto
+
+
+def parse_owning_info(container):
+    parameters = {}
+
+    owning_card_fields = container.find_all(True, class_="CardInfoSummarySimpleRow-CY5TE")
+    for field in owning_card_fields:
+        title_elem = field.find(True, class_="CardInfoSummarySimpleRow__label-uJbU8")
+        value_elem = field.find(True, class_="CardInfoSummarySimpleRow__content-IIKcj")
+        if title_elem and value_elem:
+            parameters[title_elem.text.strip()] = value_elem.text.strip()
+
+    release_date_elem = container.find(True, class_="CardInfoSummarySimpleRow-CY5TE")
+    release_date = release_date_elem.find(True, class_="Link_color_black").text.strip() if release_date_elem else None
+    if release_date:
+        parameters["Год выпуска"] = release_date
+
+    return parameters
+
+
+def parse_characteristics(container):
+    parameters = {}
+    titles = container.find_all(True, class_="CardInfoSummaryComplexRow__cellTitle-S_R1k")
+    values = container.find_all(True, class_="CardInfoSummaryComplexRow__cellValue-Hka8p")
+
+    for title_elem, value_elem in zip(titles, values):
+        parameters[title_elem.text.strip()] = value_elem.text.strip()
+
+    return parameters
+
+
+def parse_engine_info(engine_text):
+    if not engine_text:
+        return None, None, None
+
+    parts = [p.strip() for p in engine_text.split(",")]
+    capacity = parts[0] if len(parts) > 0 else None
+    power = parts[1] if len(parts) > 1 else None
+    gas = parts[2] if len(parts) > 2 else None
+    return capacity, power, gas
+
+
+def parse_description(container):
+    elem = container.find("div", class_="CardDescription__textInner")
+    return elem.text.strip() if elem else None
+
+
+def parse_basic_info(container):
+    name_elem = container.find("h1", class_="CardHead__title")
+    price_elem = container.find("span", class_="OfferPriceCaption__price")
+    name = name_elem.text.strip() if name_elem else None
+    price = price_elem.text.strip() if price_elem else None
+    return name, price
+
+
+def load_page(driver, url):
+    global first_run
+    driver.get(url)
+    if first_run:
+        time.sleep(6)
+        first_run = False
+    time.sleep(0.1)
+    return BeautifulSoup(driver.page_source, "html.parser")
 
 
 def save_auto_to_csv(auto, filename):
@@ -159,15 +199,7 @@ def collect_links(driver, base_url, output_file="urls.txt"):
                     f.write(car_info_card_ref["href"] + "\n")
 
 
-if __name__ == "__main__":
-    used_cars_base_url = "https://auto.ru/cars/used"
-    driver = init_webdriver()
-    # enable to collect links
-    # collect_links(driver, used_cars_base_url)
-
-    links_file_file_path = "urls.txt"
-    auto_data_file_path = "auto_data.csv"
-
+def process_links(links_file_file_path):
     with open(links_file_file_path, "r", encoding="utf-8") as f:
         for line in f:
             url = line.strip()
@@ -176,4 +208,17 @@ if __name__ == "__main__":
                 save_auto_to_csv(parsed_auto, auto_data_file_path)
                 print(url, "sucessfully parsed")
             except Exception as e:
-                print(f"Ошибка при обработке {url}: {e}")
+                print(f"error while proccessing {url}: {e}")
+
+
+if __name__ == "__main__":
+    used_cars_base_url = "https://auto.ru/cars/used"
+    driver = init_webdriver()
+    # enable to collect links
+    # collect_links(driver, used_cars_base_url)
+
+    links_file_file_path = "test.txt"
+    auto_data_file_path = "auto_data.csv"
+
+    # enable to parse links info
+    process_links(links_file_file_path)
